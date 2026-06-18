@@ -1,0 +1,144 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Plan {
+  free
+  pro
+  team
+}
+
+enum Provider {
+  google
+  github
+  email
+}
+
+enum TestCaseType {
+  FUNCTIONAL
+  NEGATIVE
+  BOUNDARY
+  API
+  DATABASE
+  SECURITY
+  ACCESSIBILITY
+  PERFORMANCE
+  SMOKE
+  REGRESSION
+  SANITY
+  INTEGRATION
+  UI
+  MOBILE
+  EXPLORATORY
+  UAT
+}
+
+enum Priority {
+  P0
+  P1
+  P2
+  P3
+}
+
+enum Severity {
+  Critical
+  High
+  Medium
+  Low
+}
+
+enum Status {
+  draft
+  active
+  archived
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  password      String?
+  provider      Provider  @default(email)
+  providerId    String?
+  plan          Plan      @default(free)
+  dailyUsage    Int       @default(0)
+  lastUsageReset DateTime @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  testCases     TestCase[]
+  projects      Project[]
+  testData      TestData[]
+
+  @@map("users")
+}
+
+model Project {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  userId      String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  testCases  TestCase[]
+
+  @@map("projects")
+}
+
+model TestCase {
+  id                String        @id @default(uuid())
+  title             String
+  description       String?
+  type              TestCaseType
+  priority          Priority      @default(P2)
+  severity          Severity      @default(Medium)
+  preconditions     String
+  testSteps         String        // JSON array stored as string
+  testData          String?
+  expectedResult    String
+  module            String?
+  status            Status        @default(draft)
+  projectId         String?
+  userId            String
+  sourceRequirement String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  project  Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("test_cases")
+}
+
+model TestData {
+  id        String   @id @default(uuid())
+  name      String
+  type      String
+  data      String   // JSON data stored as string
+  userId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("test_data")
+}
+
+model File {
+  id        String   @id @default(uuid())
+  name      String
+  type      String
+  size      Int
+  path      String
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@map("files")
+}
