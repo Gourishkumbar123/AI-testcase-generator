@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { ZodError } from 'zod';
 
 export class AppError extends Error {
   statusCode: number;
@@ -24,6 +25,14 @@ export const errorHandler = (
     res.status(err.statusCode).json({
       error: err.message,
       statusCode: err.statusCode,
+    });
+    return;
+  }
+
+  if (err instanceof ZodError) {
+    res.status(400).json({
+      error: err.errors[0]?.message || 'Validation failed',
+      statusCode: 400,
     });
     return;
   }
