@@ -122,6 +122,19 @@ export function registerRequest(name: string, email: string, password: string) {
   });
 }
 
+export type OAuthProvider = 'google' | 'github';
+
+/** URL that starts the server-side OAuth flow and redirects to the provider. */
+export function getOAuthUrl(provider: OAuthProvider): string {
+  return `${API_BASE_URL}/auth/${provider}`;
+}
+
+/** Store only the token (used while completing an OAuth callback). */
+export function setAuthToken(token: string): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(TOKEN_KEY, token);
+}
+
 export function generateTestCasesRequest(payload: GenerationRequest) {
   return apiRequest<GenerationResponse>('/ai/generate', {
     method: 'POST',

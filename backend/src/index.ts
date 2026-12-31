@@ -9,6 +9,7 @@ import swaggerUi from 'swagger-ui-express';
 import swaggerJsdoc from 'swagger-jsdoc';
 
 import authRoutes from './routes/auth';
+import oauthRoutes from './routes/oauth';
 import testCaseRoutes from './routes/testCases';
 import projectRoutes from './routes/projects';
 import testDataRoutes from './routes/testData';
@@ -89,6 +90,7 @@ app.get('/health', (req: Request, res: Response) => {
 });
 
 // API Routes
+app.use('/api/auth', oauthRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/test-cases', testCaseRoutes);
 app.use('/api/projects', projectRoutes);
