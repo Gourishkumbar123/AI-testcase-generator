@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { 
   Search, 
   Filter, 
@@ -14,11 +14,45 @@ import {
   Plus,
   Edit2,
   Copy,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import { Button, Card, CardHeader, CardTitle, CardContent, Input, Select, Badge } from '@/components/ui';
 import { demoTestCases } from '@/store';
+import { getStoredUser } from '@/lib/api';
 import { cn, formatDate, getTestCaseTypeColor, getPriorityColor, getSeverityColor } from '@/lib/utils';
 import type { TestCase, TestCaseType, Priority, Status } from '@/types';
+
+const CASES_STORAGE_PREFIX = 'testforge_test_cases_v1';
+
+function getCasesStorageKey(): string {
+  const user = getStoredUser();
+  return `${CASES_STORAGE_PREFIX}_${user?.id ?? 'guest'}`;
+}
+
+function makeCaseId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `tc-${crypto.randomUUID()}`;
+    }
+  } catch {
+    // fall through to the timestamp-based id
+  }
+  return `tc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function duplicateCase(tc: TestCase): TestCase {
+  const now = new Date().toISOString();
+  const baseTitle = tc.title.replace(/ \(Copy(?: \d+)?\)$/, '');
+  return {
+    ...tc,
+    id: makeCaseId(),
+    title: `${baseTitle} (Copy)`,
+    testSteps: [...tc.testSteps],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
 
 const statusOptions = [
   { value: 'all', label: 'All Status' },
@@ -47,7 +81,9 @@ const priorityOptions = [
 ];
 
 export default function TestCasesPage() {
-  const [testCases] = useState<TestCase[]>(demoTestCases);
+  const [testCases, setTestCases] = useState<TestCase[]>(demoTestCases);
+  const [hydrated, setHydrated] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -56,6 +92,59 @@ export default function TestCasesPage() {
   const [sortField, setSortField] = useState<'title' | 'priority' | 'createdAt'>('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
+
+  // Load saved test cases for the signed-in user (seeded with the demo cases on first visit)
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(getCasesStorageKey());
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setTestCases(parsed as TestCase[]);
+        }
+      }
+    } catch {
+      // ignore corrupt storage and keep the initial cases
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(getCasesStorageKey(), JSON.stringify(testCases));
+    } catch {
+      // ignore storage quota / privacy-mode errors
+    }
+  }, [testCases, hydrated]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const duplicateCases = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const copies = testCases.filter(tc => idSet.has(tc.id)).map(duplicateCase);
+    if (copies.length === 0) return;
+    setTestCases(prev => [...copies, ...prev]);
+    setSelectedCases([]);
+    setNotice(`Duplicated ${copies.length} test case${copies.length === 1 ? '' : 's'}.`);
+  };
+
+  const deleteCases = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const remaining = testCases.filter(tc => !idSet.has(tc.id));
+    const deletedCount = testCases.length - remaining.length;
+    if (deletedCount === 0) return;
+    setTestCases(remaining);
+    setSelectedCases(prev => prev.filter(id => !idSet.has(id)));
+    setExpandedCase(prev => (prev && idSet.has(prev) ? null : prev));
+    setNotice(`Deleted ${deletedCount} test case${deletedCount === 1 ? '' : 's'}.`);
+  };
 
   const filteredCases = testCases
     .filter(tc => {
@@ -111,7 +200,7 @@ export default function TestCasesPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Test Cases</h1>
-          <p className="text-slate-600 mt-1">{filteredCases.length} test cases</p>
+          <p className="text-slate-600 mt-1">{filteredCases.length} test {filteredCases.length === 1 ? 'case' : 'cases'}</p>
         </div>
         <div className="flex items-center space-x-3">
           <Button variant="secondary">
@@ -124,6 +213,27 @@ export default function TestCasesPage() {
           </Button>
         </div>
       </div>
+
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"
+        >
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+            {notice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss notification"
+            className="p-1 rounded hover:bg-emerald-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <Card className="mb-6">
@@ -173,11 +283,16 @@ export default function TestCasesPage() {
                 {selectedCases.length} selected
               </span>
               <div className="flex items-center space-x-2">
-                <Button variant="ghost" size="sm">
+                <Button variant="ghost" size="sm" onClick={() => duplicateCases(selectedCases)}>
                   <Copy className="w-4 h-4 mr-1" />
                   Duplicate
                 </Button>
-                <Button variant="ghost" size="sm" className="text-red-600 hover:bg-red-50">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-red-600 hover:bg-red-50"
+                  onClick={() => deleteCases(selectedCases)}
+                >
                   <Trash2 className="w-4 h-4 mr-1" />
                   Delete
                 </Button>
@@ -248,9 +363,8 @@ export default function TestCasesPage() {
             </thead>
             <tbody className="divide-y divide-slate-200">
               {filteredCases.map((tc) => (
-                <>
+                <Fragment key={tc.id}>
                   <tr 
-                    key={tc.id}
                     className={cn(
                       'hover:bg-slate-50 transition-colors',
                       selectedCases.includes(tc.id) && 'bg-indigo-50/50'
@@ -307,10 +421,22 @@ export default function TestCasesPage() {
                         <button className="p-1.5 hover:bg-slate-100 rounded transition-colors">
                           <Edit2 className="w-4 h-4 text-slate-400" />
                         </button>
-                        <button className="p-1.5 hover:bg-slate-100 rounded transition-colors">
+                        <button
+                          type="button"
+                          onClick={() => duplicateCases([tc.id])}
+                          aria-label="Duplicate test case"
+                          title="Duplicate test case"
+                          className="p-1.5 hover:bg-slate-100 rounded transition-colors"
+                        >
                           <Copy className="w-4 h-4 text-slate-400" />
                         </button>
-                        <button className="p-1.5 hover:bg-red-50 rounded transition-colors">
+                        <button
+                          type="button"
+                          onClick={() => deleteCases([tc.id])}
+                          aria-label="Delete test case"
+                          title="Delete test case"
+                          className="p-1.5 hover:bg-red-50 rounded transition-colors"
+                        >
                           <Trash2 className="w-4 h-4 text-slate-400 hover:text-red-500" />
                         </button>
                       </div>
@@ -318,7 +444,7 @@ export default function TestCasesPage() {
                   </tr>
                   {/* Expanded Details */}
                   {expandedCase === tc.id && (
-                    <tr key={`${tc.id}-details`}>
+                    <tr>
                       <td colSpan={8} className="px-4 py-4 bg-slate-50">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                           <div>
@@ -352,7 +478,7 @@ export default function TestCasesPage() {
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               ))}
             </tbody>
           </table>
