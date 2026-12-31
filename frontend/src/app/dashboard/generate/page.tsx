@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Button, Card, CardHeader, CardTitle, CardContent, Textarea, Input, Select, Checkbox, Badge } from '@/components/ui';
 import { cn, getTestCaseTypeColor, getPriorityColor, getSeverityColor } from '@/lib/utils';
+import { ApiError, generateTestCasesRequest, getToken } from '@/lib/api';
 import type { TestCaseType, Priority, GeneratedTestCase, CoverageMetrics } from '@/types';
 
 const testTypes: { value: TestCaseType; label: string }[] = [
@@ -45,123 +46,6 @@ const priorityOptions = [
   { value: 'P3', label: 'P3 - Low' },
 ];
 
-// Mock generated test cases for demo
-const mockGeneratedTestCases: GeneratedTestCase[] = [
-  {
-    id: 'TC-001',
-    title: 'Verify user can login with valid email and password',
-    type: 'FUNCTIONAL',
-    priority: 'P0',
-    severity: 'Critical',
-    preconditions: 'User must be registered with a valid email and password',
-    testSteps: [
-      'Navigate to the login page',
-      'Enter valid email address in the email field',
-      'Enter valid password in the password field',
-      'Click the "Login" button',
-    ],
-    testData: 'email: john@example.com, password: Test@123',
-    expectedResult: 'User should be successfully logged in and redirected to the dashboard page',
-    module: 'Authentication',
-  },
-  {
-    id: 'TC-002',
-    title: 'Verify system displays error for invalid password',
-    type: 'NEGATIVE',
-    priority: 'P1',
-    severity: 'High',
-    preconditions: 'User must be registered with a valid email',
-    testSteps: [
-      'Navigate to the login page',
-      'Enter valid email address',
-      'Enter invalid password (incorrect credentials)',
-      'Click the "Login" button',
-    ],
-    testData: 'email: john@example.com, password: WrongPassword123',
-    expectedResult: 'System should display error message "Invalid email or password"',
-    module: 'Authentication',
-  },
-  {
-    id: 'TC-003',
-    title: 'Verify password field accepts maximum 128 characters',
-    type: 'BOUNDARY',
-    priority: 'P2',
-    severity: 'Medium',
-    preconditions: 'User must be on registration page',
-    testSteps: [
-      'Navigate to the registration page',
-      'Enter valid name and email',
-      'Enter 128 characters in password field',
-      'Enter matching confirm password',
-      'Click "Register" button',
-    ],
-    testData: 'password: aBcD1234!' + 'x'.repeat(119),
-    expectedResult: 'Password should be accepted and registration should succeed',
-    module: 'Authentication',
-  },
-  {
-    id: 'TC-004',
-    title: 'Verify SQL injection attack is prevented in login form',
-    type: 'SECURITY',
-    priority: 'P1',
-    severity: 'Critical',
-    preconditions: 'None',
-    testSteps: [
-      'Navigate to the login page',
-      'Enter SQL injection payload in email field: \' OR \'1\'=\'1',
-      'Enter any password',
-      'Click the "Login" button',
-    ],
-    testData: 'email: \' OR \'1\'=\'1, password: anything',
-    expectedResult: 'System should reject the input and display validation error, no data breach should occur',
-    module: 'Authentication',
-  },
-  {
-    id: 'TC-005',
-    title: 'Verify login API returns correct response structure',
-    type: 'API',
-    priority: 'P1',
-    severity: 'High',
-    preconditions: 'API endpoint must be accessible',
-    testSteps: [
-      'Send POST request to /api/auth/login with valid credentials',
-      'Verify response status code is 200',
-      'Verify response body contains token field',
-      'Verify response body contains user object with id, email, name',
-    ],
-    testData: '{ "email": "john@example.com", "password": "Test@123" }',
-    expectedResult: 'Response should return status 200 with valid JWT token and user data',
-    module: 'Authentication',
-  },
-  {
-    id: 'TC-006',
-    title: 'Verify user can request password reset',
-    type: 'FUNCTIONAL',
-    priority: 'P2',
-    severity: 'Medium',
-    preconditions: 'User must be registered with valid email',
-    testSteps: [
-      'Navigate to the login page',
-      'Click "Forgot Password" link',
-      'Enter registered email address',
-      'Click "Send Reset Link" button',
-    ],
-    testData: 'email: john@example.com',
-    expectedResult: 'System should display success message and send password reset email',
-    module: 'Authentication',
-  },
-];
-
-const mockCoverage: CoverageMetrics = {
-  functional: 85,
-  boundary: 70,
-  negative: 75,
-  security: 80,
-  api: 90,
-  accessibility: 60,
-  overall: 77,
-};
-
 type InputTab = 'text' | 'file' | 'url' | 'api';
 
 export default function GeneratePage() {
@@ -175,6 +59,7 @@ export default function GeneratePage() {
   const [coverage, setCoverage] = useState<CoverageMetrics | null>(null);
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   const handleTypeToggle = (type: TestCaseType) => {
     setSelectedTypes(prev => 
@@ -185,17 +70,46 @@ export default function GeneratePage() {
   };
 
   const handleGenerate = async () => {
+    setError(null);
+
     if (!requirement.trim()) {
-      alert('Please enter a requirement');
+      setError('Please enter a requirement.');
+      return;
+    }
+    if (requirement.trim().length < 10) {
+      setError('Requirement must be at least 10 characters long.');
+      return;
+    }
+    if (selectedTypes.length === 0) {
+      setError('Select at least one test case type.');
+      return;
+    }
+    if (!getToken()) {
+      setError('You need to sign in before generating test cases.');
       return;
     }
     
     setIsGenerating(true);
-    // Simulate AI generation
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    setGeneratedCases(mockGeneratedTestCases);
-    setCoverage(mockCoverage);
-    setIsGenerating(false);
+    try {
+      const result = await generateTestCasesRequest({
+        requirement: requirement.trim(),
+        types: selectedTypes,
+        module: module.trim() || undefined,
+        priority: priority === 'all' ? undefined : (priority as Priority),
+      });
+      setGeneratedCases(result.testCases);
+      setCoverage(result.coverage);
+      setSelectedCases([]);
+      setExpandedCase(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setError('Your session has expired. Please sign in again.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to generate test cases. Please try again.');
+      }
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const toggleCaseSelection = (id: string) => {
@@ -396,6 +310,18 @@ Acceptance Criteria:
                   ))}
                 </div>
               </div>
+
+              {error && (
+                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                  <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  <div>
+                    <span>{error}</span>
+                    {error.includes('sign in') && (
+                      <a href="/login" className="ml-1 font-medium underline">Sign in</a>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <Button 
                 className="w-full" 

@@ -6,7 +6,8 @@ import { AppError } from '../middleware/errorHandler';
 
 const router = Router();
 
-const DEFAULT_MODEL = 'z-ai/glm-5.3-flash';
+const DEFAULT_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b';
+const DEFAULT_FALLBACK_MODELS = ['nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
 const DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 
 // Validation schemas
@@ -64,7 +65,7 @@ const getAIClient = (): OpenAI => {
     aiClient = new OpenAI({
       apiKey,
       baseURL: process.env.NVIDIA_BASE_URL?.trim() || DEFAULT_BASE_URL,
-      timeout: 120_000,
+      timeout: 180_000,
       maxRetries: 1,
     });
     aiClientKey = apiKey;
@@ -100,42 +101,85 @@ const extractJSON = (raw: string): unknown => {
   throw new AppError('AI returned an unreadable response. Please try again.', 502);
 };
 
+const getCandidateModels = (): string[] => {
+  const primary = process.env.NVIDIA_MODEL?.trim() || DEFAULT_MODEL;
+  const fallbacks = (process.env.NVIDIA_FALLBACK_MODELS ?? '')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+  return Array.from(new Set([primary, ...fallbacks, ...DEFAULT_FALLBACK_MODELS]));
+};
+
+// NVIDIA NIM models stream reasoning tokens before the final answer. Using a
+// streaming request keeps the connection alive (and avoids gateway timeouts
+// that non-streaming requests hit on slower reasoning models) while we
+// accumulate only the final `content` deltas.
+const streamCompletion = async (
+  client: OpenAI,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string> => {
+  const stream = await client.chat.completions.create({
+    model,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    temperature: 0.5,
+    top_p: 1,
+    max_tokens: 8192,
+    stream: true,
+  });
+
+  let content = '';
+  for await (const chunk of stream) {
+    const piece = chunk.choices[0]?.delta?.content;
+    if (typeof piece === 'string' && piece) content += piece;
+  }
+  return content;
+};
+
 const chatJSON = async (systemPrompt: string, userPrompt: string): Promise<any> => {
   const client = getAIClient();
-  const model = process.env.NVIDIA_MODEL?.trim() || DEFAULT_MODEL;
+  const models = getCandidateModels();
+  let lastError: AppError | null = null;
 
-  try {
-    const completion = await client.chat.completions.create({
-      model,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: 0.5,
-      top_p: 1,
-      max_tokens: 4096,
-      stream: false,
-    });
-
-    const content = completion.choices[0]?.message?.content;
-    if (!content || !content.trim()) {
-      throw new AppError('AI returned an empty response. Please try again.', 502);
-    }
-    return extractJSON(content);
-  } catch (error) {
-    if (error instanceof AppError) throw error;
-    if (error instanceof OpenAI.APIError) {
-      const detail =
-        error.status === 401 || error.status === 403
-          ? 'AI provider rejected the API key'
-          : error.message;
-      throw new AppError(
-        `AI provider error (${error.status ?? 'unknown'}): ${detail}`,
-        502
+  for (const model of models) {
+    try {
+      const content = await streamCompletion(client, model, systemPrompt, userPrompt);
+      if (!content.trim()) {
+        throw new AppError('AI returned an empty response. Please try again.', 502);
+      }
+      return extractJSON(content);
+    } catch (error) {
+      if (error instanceof OpenAI.APIError) {
+        if (error.status === 401 || error.status === 403) {
+          // Bad key affects every model - fail fast.
+          throw new AppError(
+            `AI provider error (${error.status}): AI provider rejected the API key`,
+            502
+          );
+        }
+        lastError = new AppError(
+          `AI provider error (${error.status ?? 'unknown'}): ${error.message}`,
+          502
+        );
+      } else if (error instanceof AppError) {
+        lastError = error;
+      } else {
+        lastError = new AppError(
+          'Failed to reach the AI provider. Please try again.',
+          502
+        );
+      }
+      console.error(
+        `[ai] model ${model} failed: ${(error as Error)?.message ?? String(error)}`
       );
     }
-    throw new AppError('Failed to reach the AI provider. Please try again.', 502);
   }
+
+  throw lastError ?? new AppError('AI generation failed. Please try again.', 502);
 };
 
 // ---------------------------------------------------------------------------

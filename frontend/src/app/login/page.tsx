@@ -4,19 +4,30 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Zap, Mail, Lock, Github } from 'lucide-react';
 import { Button, Card, CardHeader, CardTitle, CardContent, Input } from '@/components/ui';
+import { ApiError, loginRequest, saveSession } from '@/lib/api';
+import { useStore } from '@/store';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setIsLoading(true);
-    // Simulate login
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    setIsLoading(false);
-    window.location.href = '/dashboard';
+    try {
+      const res = await loginRequest(email.trim(), password);
+      const user = { ...res.user, dailyUsage: res.user.dailyUsage ?? 0 };
+      saveSession(res.token, user);
+      useStore.getState().setUser(user);
+      window.location.href = '/dashboard';
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Login failed. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -90,6 +101,12 @@ export default function LoginPage() {
                   Forgot password?
                 </Link>
               </div>
+
+              {error && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600">
+                  {error}
+                </div>
+              )}
 
               <Button type="submit" className="w-full" isLoading={isLoading}>
                 Sign In
