@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { 
   FileText, 
@@ -54,6 +54,18 @@ type InputTab = 'text' | 'file' | 'url' | 'api';
 
 const DEFAULT_TYPES: TestCaseType[] = ['FUNCTIONAL', 'NEGATIVE', 'BOUNDARY'];
 
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+const MAX_FILE_TEXT_LENGTH = 100_000;
+const TEXT_FILE_EXTENSIONS = ['txt', 'md', 'markdown', 'json', 'csv', 'xml', 'yaml', 'yml', 'log'];
+const BINARY_FILE_EXTENSIONS = ['pdf', 'doc', 'docx', 'xls', 'xlsx'];
+const ACCEPTED_FILE_TYPES = TEXT_FILE_EXTENSIONS.map(ext => `.${ext}`).join(',');
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function GeneratePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -71,6 +83,10 @@ function GeneratePageContent() {
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadedFile, setUploadedFile] = useState<{ name: string; size: number; chars: number } | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [isReadingFile, setIsReadingFile] = useState(false);
 
   // Apply a prompt template when arriving from /dashboard/templates ("Use Template")
   useEffect(() => {
@@ -91,6 +107,8 @@ function GeneratePageContent() {
     setSelectedTypes(template.types);
     setAppliedTemplate(template);
     setError(null);
+    setUploadedFile(null);
+    setFileError(null);
   }, [templateId]);
 
   const handleClearTemplate = () => {
@@ -100,8 +118,75 @@ function GeneratePageContent() {
     setSelectedTypes(DEFAULT_TYPES);
     setAppliedTemplate(null);
     setError(null);
+    setUploadedFile(null);
+    setFileError(null);
     if (templateId) {
       router.replace('/dashboard/generate');
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset the input so selecting the same file again still triggers onChange
+    e.target.value = '';
+    if (!file) return;
+
+    setFileError(null);
+    const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : '';
+
+    if (!TEXT_FILE_EXTENSIONS.includes(ext)) {
+      setUploadedFile(null);
+      if (BINARY_FILE_EXTENSIONS.includes(ext)) {
+        setFileError(
+          `Text cannot be extracted from .${ext} files in the browser. Please upload a .txt, .md, .json, .csv, .xml or .yaml file, or paste the content in the Text tab.`
+        );
+      } else {
+        setFileError(
+          `Unsupported file type${ext ? ` ".${ext}"` : ''}. Supported formats: TXT, MD, JSON, CSV, XML, YAML, LOG.`
+        );
+      }
+      return;
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      setUploadedFile(null);
+      setFileError(`File is too large (${formatFileSize(file.size)}). Maximum size is 10MB.`);
+      return;
+    }
+
+    setIsReadingFile(true);
+    try {
+      const text = (await file.text()).replace(/^\uFEFF/, '');
+      const trimmed = text.trim();
+      if (!trimmed) {
+        setUploadedFile(null);
+        setFileError('The selected file is empty.');
+        return;
+      }
+      if (trimmed.length > MAX_FILE_TEXT_LENGTH) {
+        setUploadedFile(null);
+        setFileError(
+          `The file contains too much text (${trimmed.length.toLocaleString()} characters). Maximum is ${MAX_FILE_TEXT_LENGTH.toLocaleString()} characters.`
+        );
+        return;
+      }
+      setRequirement(trimmed);
+      setUploadedFile({ name: file.name, size: file.size, chars: trimmed.length });
+      setError(null);
+    } catch {
+      setUploadedFile(null);
+      setFileError('Could not read the selected file. Please try again.');
+    } finally {
+      setIsReadingFile(false);
+    }
+  };
+
+  const handleRemoveFile = () => {
+    setUploadedFile(null);
+    setFileError(null);
+    setRequirement('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
     }
   };
 
@@ -117,7 +202,7 @@ function GeneratePageContent() {
     setError(null);
 
     if (!requirement.trim()) {
-      setError('Please enter a requirement.');
+      setError(activeTab === 'file' ? 'Please upload a requirement file.' : 'Please enter a requirement.');
       return;
     }
     if (requirement.trim().length < 10) {
@@ -287,25 +372,80 @@ Acceptance Criteria:
 
               {activeTab === 'file' && (
                 <div className="space-y-4">
-                  <div className="border-2 border-dashed border-slate-300 rounded-lg p-8 text-center hover:border-indigo-400 transition-colors cursor-pointer">
-                    <Upload className="w-12 h-12 text-slate-400 mx-auto mb-4" />
-                    <p className="text-lg font-medium text-slate-700 mb-2">
-                      Drag and drop your files here
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center">
+                    <Upload className="w-10 h-10 text-indigo-500 mx-auto mb-3" />
+                    <p className="text-base font-medium text-slate-800 mb-1">
+                      Upload a requirement file
                     </p>
                     <p className="text-sm text-slate-500 mb-4">
-                      or click to browse
+                      The file content will be used as the requirement for test case generation.
                     </p>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {['PDF', 'DOCX', 'JSON', 'SWAGGER', 'POSTMAN'].map(ext => (
-                        <span key={ext} className="px-2 py-1 bg-slate-100 text-slate-600 text-xs rounded">
-                          {ext}
-                        </span>
-                      ))}
-                    </div>
+                    <input
+                      ref={fileInputRef}
+                      id="requirement-file"
+                      type="file"
+                      accept={ACCEPTED_FILE_TYPES}
+                      onChange={handleFileChange}
+                      disabled={isReadingFile}
+                      className="sr-only"
+                      aria-label="Upload requirement file"
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => fileInputRef.current?.click()}
+                      isLoading={isReadingFile}
+                    >
+                      <Upload className="w-4 h-4 mr-2" />
+                      {uploadedFile ? 'Choose Another File' : 'Choose File'}
+                    </Button>
+                    <p className="text-xs text-slate-500 mt-3">
+                      Supported: TXT, MD, JSON, CSV, XML, YAML, LOG (Max 10MB)
+                    </p>
                   </div>
-                  <p className="text-sm text-slate-500 text-center">
-                    Supported: PDF, DOC, DOCX, TXT, CSV, XLSX, JSON, XML (Max 10MB)
-                  </p>
+
+                  {fileError && (
+                    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                      <span>{fileError}</span>
+                    </div>
+                  )}
+
+                  {uploadedFile && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <FileText className="w-5 h-5 text-emerald-600 mt-0.5 flex-shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 break-all">{uploadedFile.name}</p>
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              {formatFileSize(uploadedFile.size)} • {uploadedFile.chars.toLocaleString()} characters extracted
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRemoveFile}
+                          aria-label="Remove file"
+                          className="p-1 text-slate-500 hover:text-red-600 rounded-md hover:bg-white/70"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="mt-3 rounded-md bg-white border border-emerald-100 p-3 text-xs font-mono text-slate-600 whitespace-pre-wrap break-words max-h-40 overflow-y-auto">
+                        {requirement.slice(0, 1200)}{requirement.length > 1200 ? '\n…' : ''}
+                      </div>
+                      <p className="mt-2 text-xs text-slate-500">
+                        This content will be used as the requirement. Switch to the Text tab to review or edit it.
+                      </p>
+                    </div>
+                  )}
+
+                  {!uploadedFile && !fileError && (
+                    <p className="text-sm text-slate-500 text-center">
+                      No file selected yet.
+                    </p>
+                  )}
                 </div>
               )}
 
