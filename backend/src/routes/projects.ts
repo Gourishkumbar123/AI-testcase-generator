@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { getPlan } from '../lib/plans';
 
 const router = Router();
 const prisma = new PrismaClient();
@@ -112,8 +113,9 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response) => {
       include: { _count: { select: { projects: true } } },
     });
 
-    if (user?.plan === 'free' && (user._count.projects || 0) >= 5) {
-      throw new AppError('Free plan limited to 5 projects. Upgrade to Pro.', 403);
+    const projectLimit = getPlan(user?.plan).projectLimit;
+    if (projectLimit !== null && (user?._count.projects || 0) >= projectLimit) {
+      throw new AppError(`Free plan limited to ${projectLimit} projects. Upgrade to Pro.`, 403);
     }
 
     const project = await prisma.project.create({

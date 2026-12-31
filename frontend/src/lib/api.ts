@@ -1,4 +1,4 @@
-import type { GenerationRequest, GenerationResponse, User } from '@/types';
+import type { GenerationRequest, GenerationResponse, Plan, User } from '@/types';
 
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api'
@@ -40,6 +40,26 @@ export function saveSession(token: string, user: User): void {
 export function clearSession(): void {
   window.localStorage.removeItem(TOKEN_KEY);
   window.localStorage.removeItem(USER_KEY);
+}
+
+/** Write the latest user object to localStorage without touching the token. */
+export function updateStoredUser(user: User): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+/** Fill in defaults so partial API user payloads always match the User type. */
+export function normalizeUser(user: Partial<User> & Pick<User, 'id' | 'email'>): User {
+  return {
+    ...user,
+    name: user.name ?? '',
+    image: user.image ?? null,
+    company: user.company ?? null,
+    jobTitle: user.jobTitle ?? null,
+    plan: user.plan ?? 'free',
+    dailyUsage: user.dailyUsage ?? 0,
+    createdAt: user.createdAt ?? new Date().toISOString(),
+  };
 }
 
 export async function apiRequest<T>(
@@ -106,5 +126,70 @@ export function generateTestCasesRequest(payload: GenerationRequest) {
   return apiRequest<GenerationResponse>('/ai/generate', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+// ---- Account / auth ----
+
+export function meRequest() {
+  return apiRequest<{ user: User }>('/auth/me');
+}
+
+export interface ProfileUpdatePayload {
+  name?: string;
+  email?: string;
+  company?: string | null;
+  jobTitle?: string | null;
+  image?: string | null;
+}
+
+export function updateProfileRequest(payload: ProfileUpdatePayload) {
+  return apiRequest<{ message: string; user: User }>('/auth/me', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function logoutRequest() {
+  return apiRequest<{ message: string }>('/auth/logout', { method: 'POST' });
+}
+
+// ---- Billing ----
+
+export interface BillingPlan {
+  id: Plan;
+  name: string;
+  price: number;
+  period: 'month';
+  description: string;
+  dailyLimit: number;
+  projectLimit: number | null;
+  teamMembers: number | null;
+  features: string[];
+}
+
+export interface BillingUsage {
+  dailyUsage: number;
+  dailyLimit: number;
+  projects: number;
+  projectLimit: number | null;
+  testCases: number;
+  testData: number;
+}
+
+export interface BillingSummary {
+  plan: BillingPlan;
+  plans: BillingPlan[];
+  usage: BillingUsage;
+}
+
+export function getBillingRequest() {
+  return apiRequest<BillingSummary>('/billing');
+}
+
+export function changePlanRequest(plan: Plan) {
+  return apiRequest<{ message: string; user: User; plan: BillingPlan }>('/billing/change-plan', {
+    method: 'POST',
+    body: JSON.stringify({ plan }),
   });
 }

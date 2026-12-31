@@ -14,14 +14,21 @@ import {
   FileText,
 } from 'lucide-react';
 import { Button, Card, CardHeader, CardTitle, CardContent, Badge } from '@/components/ui';
-import { demoUser, demoTestCases, demoProjects, demoCoverage } from '@/store';
+import { demoUser, demoTestCases, demoProjects, demoCoverage, useStore } from '@/store';
 import { formatDate, getTestCaseTypeColor, getPriorityColor } from '@/lib/utils';
+import type { Plan } from '@/types';
+
+const DAILY_LIMITS: Record<Plan, number> = { free: 50, pro: 1000, team: 10000 };
 
 export default function DashboardPage() {
-  const user = demoUser;
+  const user = useStore((state) => state.user) ?? demoUser;
   const testCases = demoTestCases;
   const projects = demoProjects;
   const coverage = demoCoverage;
+
+  const planName = `${user.plan.charAt(0).toUpperCase()}${user.plan.slice(1)} tier`;
+  const dailyLimit = DAILY_LIMITS[user.plan] ?? DAILY_LIMITS.free;
+  const displayName = user.name?.trim() || user.email || 'there';
 
   const stats = [
     {
@@ -50,8 +57,8 @@ export default function DashboardPage() {
     },
     {
       label: 'Daily Usage',
-      value: `${user.dailyUsage}/50`,
-      change: 'Free tier',
+      value: `${user.dailyUsage}/${dailyLimit}`,
+      change: planName,
       icon: Zap,
       color: 'text-cyan-500',
       bgColor: 'bg-cyan-50',
@@ -63,7 +70,7 @@ export default function DashboardPage() {
       {/* Header */}
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-slate-900">
-          Welcome back, {user.name.split(' ')[0]}! 👋
+          Welcome back, {displayName.split(' ')[0]}! 👋
         </h1>
         <p className="text-slate-600 mt-1">
           Here&apos;s what&apos;s happening with your test cases today.

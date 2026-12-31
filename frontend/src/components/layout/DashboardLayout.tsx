@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { 
   LayoutDashboard, 
   Sparkles, 
@@ -19,10 +19,21 @@ import {
   User,
   CreditCard,
   Code2,
+  Loader2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { demoUser } from '@/store';
+import { useStore } from '@/store';
+import {
+  ApiError,
+  clearSession,
+  getStoredUser,
+  getToken,
+  logoutRequest,
+  meRequest,
+  normalizeUser,
+  updateStoredUser,
+} from '@/lib/api';
 
 const sidebarItems = [
   { icon: LayoutDashboard, label: 'Dashboard', href: '/dashboard' },
@@ -42,10 +53,128 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const user = useStore((state) => state.user);
+  const setUser = useStore((state) => state.setUser);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
 
-  const user = demoUser;
+  // Restore and validate the session on first load. Without a valid token the
+  // user is sent back to the login page instead of seeing the dashboard.
+  useEffect(() => {
+    let cancelled = false;
+
+    const restoreSession = async () => {
+      const token = getToken();
+      if (!token) {
+        clearSession();
+        setUser(null);
+        if (!cancelled) {
+          setIsRestoringSession(false);
+          router.replace('/login');
+        }
+        return;
+      }
+
+      const storedUser = getStoredUser();
+      if (storedUser) {
+        setUser(normalizeUser(storedUser));
+      }
+
+      try {
+        const res = await meRequest();
+        if (cancelled) return;
+        const freshUser = normalizeUser(res.user);
+        updateStoredUser(freshUser);
+        setUser(freshUser);
+      } catch (error) {
+        if (cancelled) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          clearSession();
+          setUser(null);
+          setIsRestoringSession(false);
+          router.replace('/login');
+          return;
+        }
+        // Network/server error: fall back to the stored session if we have one.
+        if (!storedUser) {
+          clearSession();
+          setUser(null);
+          setIsRestoringSession(false);
+          router.replace('/login');
+          return;
+        }
+      } finally {
+        if (!cancelled) setIsRestoringSession(false);
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router, setUser]);
+
+  // Close the profile dropdown when navigating or clicking outside.
+  useEffect(() => {
+    setIsProfileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!isProfileOpen) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target as Node)) {
+        setIsProfileOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsProfileOpen(false);
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isProfileOpen]);
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await logoutRequest();
+    } catch {
+      // The local session is cleared even if the server is unreachable.
+    } finally {
+      clearSession();
+      setUser(null);
+      setIsProfileOpen(false);
+      setIsLoggingOut(false);
+      router.replace('/login');
+      router.refresh();
+    }
+  };
+
+  if (isRestoringSession || !user) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+        <div className="flex items-center text-slate-500">
+          <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+          <span>{isRestoringSession ? 'Loading your workspace…' : 'Redirecting to login…'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const displayName = user.name?.trim() || user.email;
+  const avatarInitial = displayName.charAt(0).toUpperCase();
+  const planLabel = `${user.plan.charAt(0).toUpperCase()}${user.plan.slice(1)} plan`;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -124,39 +253,67 @@ export default function DashboardLayout({
 
           {/* User Profile */}
           <div className="p-4 border-t border-slate-200">
-            <div className="relative">
+            <div className="relative" ref={profileMenuRef}>
               <button
+                type="button"
                 onClick={() => setIsProfileOpen(!isProfileOpen)}
                 className="w-full flex items-center space-x-3 p-2 rounded-lg hover:bg-slate-50 transition-colors"
+                aria-haspopup="menu"
+                aria-expanded={isProfileOpen}
               >
-                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-emerald-500 flex items-center justify-center text-white font-medium">
-                  {user.name.charAt(0)}
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-emerald-500 flex items-center justify-center text-white font-medium overflow-hidden shrink-0">
+                  {user.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={user.image} alt={displayName} className="w-full h-full object-cover" />
+                  ) : (
+                    avatarInitial
+                  )}
                 </div>
-                <div className="flex-1 text-left">
-                  <p className="text-sm font-medium text-slate-900">{user.name}</p>
-                  <p className="text-xs text-slate-500">{user.plan} plan</p>
+                <div className="flex-1 text-left min-w-0">
+                  <p className="text-sm font-medium text-slate-900 truncate">{displayName}</p>
+                  <p className="text-xs text-slate-500">{planLabel}</p>
                 </div>
                 <ChevronDown className={cn(
-                  'w-4 h-4 text-slate-400 transition-transform',
+                  'w-4 h-4 text-slate-400 transition-transform shrink-0',
                   isProfileOpen && 'rotate-180'
                 )} />
               </button>
 
               {isProfileOpen && (
-                <div className="absolute bottom-full left-0 right-0 mb-2 bg-white rounded-lg border border-slate-200 shadow-lg overflow-hidden">
+                <div
+                  role="menu"
+                  className="absolute bottom-full left-0 right-0 mb-2 bg-white rounded-lg border border-slate-200 shadow-lg overflow-hidden"
+                >
                   <div className="p-2">
-                    <Link href="/dashboard/settings" className="flex items-center space-x-2 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md">
+                    <Link
+                      href="/dashboard/settings?tab=profile"
+                      onClick={() => setIsProfileOpen(false)}
+                      className="flex items-center space-x-2 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md"
+                    >
                       <User className="w-4 h-4" />
                       <span>Profile</span>
                     </Link>
-                    <Link href="/dashboard/settings" className="flex items-center space-x-2 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md">
+                    <Link
+                      href="/dashboard/settings?tab=billing"
+                      onClick={() => setIsProfileOpen(false)}
+                      className="flex items-center space-x-2 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 rounded-md"
+                    >
                       <CreditCard className="w-4 h-4" />
                       <span>Billing</span>
                     </Link>
                     <hr className="my-2 border-slate-100" />
-                    <button className="w-full flex items-center space-x-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-md">
-                      <LogOut className="w-4 h-4" />
-                      <span>Logout</span>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      disabled={isLoggingOut}
+                      className="w-full flex items-center space-x-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isLoggingOut ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <LogOut className="w-4 h-4" />
+                      )}
+                      <span>{isLoggingOut ? 'Logging out…' : 'Logout'}</span>
                     </button>
                   </div>
                 </div>

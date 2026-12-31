@@ -25,7 +25,9 @@ export interface User {
   id: string;
   email: string;
   name: string;
-  image?: string;
+  image?: string | null;
+  company?: string | null;
+  jobTitle?: string | null;
   plan: Plan;
   dailyUsage: number;
   createdAt: string;

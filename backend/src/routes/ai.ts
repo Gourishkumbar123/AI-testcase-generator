@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import { z } from 'zod';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { getPlan } from '../lib/plans';
 
 const router = Router();
 
@@ -493,8 +494,7 @@ router.post('/generate', authenticate, async (req: AuthRequest, res: Response) =
   const { requirement, types, module, priority } = generateTestCasesSchema.parse(req.body);
 
   // Check usage limits
-  const userPlan = req.user?.plan || 'free';
-  const dailyLimit = userPlan === 'free' ? 50 : userPlan === 'pro' ? 1000 : 10000;
+  const dailyLimit = getPlan(req.user?.plan).dailyLimit;
 
   if (req.user && req.user.dailyUsage >= dailyLimit) {
     throw new AppError(`Daily limit reached (${dailyLimit} test cases). Upgrade your plan.`, 403);

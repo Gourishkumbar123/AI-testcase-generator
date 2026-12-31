@@ -14,6 +14,7 @@ import projectRoutes from './routes/projects';
 import testDataRoutes from './routes/testData';
 import aiRoutes from './routes/ai';
 import fileRoutes from './routes/files';
+import billingRoutes from './routes/billing';
 
 import { errorHandler } from './middleware/errorHandler';
 import { logger } from './middleware/logger';
@@ -94,6 +95,7 @@ app.use('/api/projects', projectRoutes);
 app.use('/api/test-data', testDataRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/files', fileRoutes);
+app.use('/api/billing', billingRoutes);
 
 // 404 handler
 app.use((req: Request, res: Response) => {

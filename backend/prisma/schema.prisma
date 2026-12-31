@@ -63,12 +63,15 @@ model User {
   email         String    @unique
   name          String?
   image         String?
+  company       String?
+  jobTitle      String?
   password      String?
   provider      Provider  @default(email)
   providerId    String?
   plan          Plan      @default(free)
   dailyUsage    Int       @default(0)
   lastUsageReset DateTime @default(now())
+  tokenVersion  Int       @default(0)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
