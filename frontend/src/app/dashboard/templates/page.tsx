@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Layout, ChevronRight, Sparkles, Zap, CreditCard, ShoppingCart, Building2, FileText, Smartphone, Globe } from 'lucide-react';
 import { Button, Card, CardHeader, CardTitle, CardContent, Badge } from '@/components/ui';
 import { cn } from '@/lib/utils';
@@ -119,6 +120,7 @@ const templates = [
 const categories = ['All', 'Authentication', 'Finance', 'E-commerce', 'Compliance', 'Mobile', 'API', 'Backend'];
 
 export default function TemplatesPage() {
+  const router = useRouter();
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [selectedTemplate, setSelectedTemplate] = useState<string | null>(null);
 
@@ -127,7 +129,7 @@ export default function TemplatesPage() {
     : templates.filter(t => t.category === selectedCategory);
 
   const handleUseTemplate = (templateId: string) => {
-    window.location.href = `/dashboard/generate?template=${templateId}`;
+    router.push(`/dashboard/generate?template=${encodeURIComponent(templateId)}`);
   };
 
   return (

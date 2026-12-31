@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { 
   FileText, 
   Upload, 
@@ -15,10 +16,13 @@ import {
   AlertCircle,
   Plus,
   Trash2,
+  LayoutTemplate,
+  X,
 } from 'lucide-react';
 import { Button, Card, CardHeader, CardTitle, CardContent, Textarea, Input, Select, Checkbox, Badge } from '@/components/ui';
 import { cn, getTestCaseTypeColor, getPriorityColor, getSeverityColor } from '@/lib/utils';
 import { ApiError, generateTestCasesRequest, getToken } from '@/lib/api';
+import { getPromptTemplate, type PromptTemplate } from '@/lib/templates';
 import type { TestCaseType, Priority, GeneratedTestCase, CoverageMetrics } from '@/types';
 
 const testTypes: { value: TestCaseType; label: string }[] = [
@@ -48,18 +52,58 @@ const priorityOptions = [
 
 type InputTab = 'text' | 'file' | 'url' | 'api';
 
-export default function GeneratePage() {
+const DEFAULT_TYPES: TestCaseType[] = ['FUNCTIONAL', 'NEGATIVE', 'BOUNDARY'];
+
+function GeneratePageContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const templateId = searchParams.get('template');
+
   const [activeTab, setActiveTab] = useState<InputTab>('text');
   const [requirement, setRequirement] = useState('');
   const [module, setModule] = useState('');
   const [priority, setPriority] = useState('all');
-  const [selectedTypes, setSelectedTypes] = useState<TestCaseType[]>(['FUNCTIONAL', 'NEGATIVE', 'BOUNDARY']);
+  const [selectedTypes, setSelectedTypes] = useState<TestCaseType[]>(DEFAULT_TYPES);
+  const [appliedTemplate, setAppliedTemplate] = useState<PromptTemplate | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedCases, setGeneratedCases] = useState<GeneratedTestCase[]>([]);
   const [coverage, setCoverage] = useState<CoverageMetrics | null>(null);
   const [expandedCase, setExpandedCase] = useState<string | null>(null);
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  // Apply a prompt template when arriving from /dashboard/templates ("Use Template")
+  useEffect(() => {
+    if (!templateId) {
+      setAppliedTemplate(null);
+      return;
+    }
+    const template = getPromptTemplate(templateId);
+    if (!template) {
+      setAppliedTemplate(null);
+      setError(`Template "${templateId}" was not found. You can still write your own requirement.`);
+      return;
+    }
+    setActiveTab('text');
+    setRequirement(template.requirement);
+    setModule(template.module);
+    setPriority('all');
+    setSelectedTypes(template.types);
+    setAppliedTemplate(template);
+    setError(null);
+  }, [templateId]);
+
+  const handleClearTemplate = () => {
+    setRequirement('');
+    setModule('');
+    setPriority('all');
+    setSelectedTypes(DEFAULT_TYPES);
+    setAppliedTemplate(null);
+    setError(null);
+    if (templateId) {
+      router.replace('/dashboard/generate');
+    }
+  };
 
   const handleTypeToggle = (type: TestCaseType) => {
     setSelectedTypes(prev => 
@@ -170,6 +214,23 @@ export default function GeneratePage() {
         <h1 className="text-2xl font-bold text-slate-900">Generate Test Cases</h1>
         <p className="text-slate-600 mt-1">Transform requirements into comprehensive test cases with AI</p>
       </div>
+
+      {/* Applied template banner */}
+      {appliedTemplate && (
+        <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3">
+          <div className="flex items-start gap-2 text-sm text-indigo-800">
+            <LayoutTemplate className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <span>
+              <strong>Template applied: {appliedTemplate.name}.</strong>{' '}
+              The requirement, module and test case types have been prefilled — review or edit them, then click Generate Test Cases.
+            </span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={handleClearTemplate} className="flex-shrink-0">
+            <X className="w-4 h-4 mr-1" />
+            Clear template
+          </Button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* Input Section */}
@@ -517,5 +578,19 @@ Acceptance Criteria:
         </div>
       </div>
     </div>
+  );
+}
+
+export default function GeneratePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 lg:p-8">
+          <p className="text-slate-500">Loading…</p>
+        </div>
+      }
+    >
+      <GeneratePageContent />
+    </Suspense>
   );
 }
