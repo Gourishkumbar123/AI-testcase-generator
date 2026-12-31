@@ -430,11 +430,12 @@ Acceptance Criteria:
                         onClick={() => toggleExpandCase(tc.id)}
                       >
                         <div className="flex items-start space-x-3">
-                          <Checkbox
-                            checked={selectedCases.includes(tc.id)}
-                            onChange={() => toggleCaseSelection(tc.id)}
-                            onClick={(e) => e.stopPropagation()}
-                          />
+                          <div onClick={(e) => e.stopPropagation()}>
+                            <Checkbox
+                              checked={selectedCases.includes(tc.id)}
+                              onChange={() => toggleCaseSelection(tc.id)}
+                            />
+                          </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center space-x-2 mb-1">
                               <span className="text-xs font-mono text-slate-400">{tc.id}</span>
